@@ -161,6 +161,7 @@ function groupAlbums(itemsBySource) {
   const groupOf = new Map();
   const entries = new Map();
   const titlesByArtist = new Map();
+  const seenTitlesByArtist = new Map();
   records.forEach((record, i) => {
     const root = find(i);
     if (!groupOf.has(root)) {
@@ -171,9 +172,19 @@ function groupAlbums(itemsBySource) {
     if (!groups[group][record.code]) groups[group][record.code] = record.id;
     for (const key of record.keys) if (!entries.has(key)) entries.set(key, group);
     for (const artist of record.artists) {
-      if (!titlesByArtist.has(artist)) titlesByArtist.set(artist, []);
-      const titles = titlesByArtist.get(artist);
-      if (!titles.some(([name, g]) => name === record.name && g === group)) titles.push([record.name, group]);
+      let titles = titlesByArtist.get(artist);
+      let seen = seenTitlesByArtist.get(artist);
+      if (!titles) {
+        titles = [];
+        seen = new Set();
+        titlesByArtist.set(artist, titles);
+        seenTitlesByArtist.set(artist, seen);
+      }
+      const titleKey = `${group}\0${record.name}`;
+      if (!seen.has(titleKey)) {
+        seen.add(titleKey);
+        titles.push([record.name, group]);
+      }
     }
   });
 

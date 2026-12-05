@@ -497,6 +497,8 @@ async function loadMore() {
   try {
     data = await api(current.path, { ...current.params, offset: current.offset, limit });
   } catch {
+    current.loading = false;
+    current.restore = null;
     if (current === feed && !restore) {
       if (current.offset === 0) grid.textContent = "";
       showEmpty("Couldn't reach the server.", "Try again", () => currentLoad?.());

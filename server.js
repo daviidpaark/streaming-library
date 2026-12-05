@@ -1,6 +1,7 @@
 // Streaming Library: a browsable mobile copy of the Random Library and Release List apps for Spotify
 // (Spicetify) or Tidal (TidaLuna), built from snapshots those apps push. One container serves one service.
 // PORT is read-only and safe to publish; SYNC_PORT also accepts pushes and stays on the LAN.
+const crypto = require("node:crypto");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -31,7 +32,7 @@ const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_PAGE_SIZE = 200;
 const MAX_EVENT_CLIENTS = 200;
 const EVENT_PING_MS = 25000;
-const MAX_ORDER_CACHE = 8;
+const MAX_ORDER_CACHE = 32;
 const EP_MIN_TRACKS = 4;
 const RELEASE_TYPES = ["album", "ep", "single"];
 // Release List's feed grouping and order-within-group settings; the first entry is the default
@@ -233,6 +234,7 @@ function withSearch(item, searchText) {
 
 function rebuildIndex() {
   orderCache.clear();
+  pullCache.clear();
 
   const savedUris = new Set();
   const savedNames = new Set(); // "artist:normalized title", matches any edition
@@ -442,11 +444,14 @@ function sortList(list, sort) {
 // Orderings are cached so paging through one view does not re-sort the whole list
 function cachedOrder(key, build) {
   let ordered = orderCache.get(key);
-  if (!ordered) {
-    ordered = build();
-    if (orderCache.size >= MAX_ORDER_CACHE) orderCache.delete(orderCache.keys().next().value);
+  if (ordered) {
+    orderCache.delete(key);
     orderCache.set(key, ordered);
+    return ordered;
   }
+  ordered = build();
+  if (orderCache.size >= MAX_ORDER_CACHE) orderCache.delete(orderCache.keys().next().value);
+  orderCache.set(key, ordered);
   return ordered;
 }
 
@@ -801,7 +806,17 @@ function readBody(req) {
 
 // Open pages listen here and reload their view as soon as a push lands
 const eventClients = new Set();
+const pullCache = new Map();
+const staticCache = new Map();
 let eventPing = null;
+
+function removeClient(res) {
+  eventClients.delete(res);
+  if (eventClients.size === 0 && eventPing) {
+    clearInterval(eventPing);
+    eventPing = null;
+  }
+}
 
 function handleEvents(req, res) {
   if (eventClients.size >= MAX_EVENT_CLIENTS) return send(req, res, 503, "too many listeners");
@@ -809,22 +824,33 @@ function handleEvents(req, res) {
   res.write("retry: 5000\n\n");
   eventClients.add(res);
   if (!eventPing) eventPing = setInterval(() => broadcast(": ping"), EVENT_PING_MS).unref();
-  req.on("close", () => {
-    eventClients.delete(res);
-    if (eventClients.size === 0) {
-      clearInterval(eventPing);
-      eventPing = null;
-    }
-  });
+  const cleanup = () => removeClient(res);
+  req.on("close", cleanup);
+  res.on("error", cleanup);
 }
 
 function broadcast(message) {
-  for (const client of eventClients) client.write(message + "\n\n");
+  const payload = message + "\n\n";
+  for (const client of eventClients) {
+    if (client.destroyed || client.writableEnded) {
+      removeClient(client);
+      continue;
+    }
+    try {
+      client.write(payload);
+    } catch {
+      removeClient(client);
+    }
+  }
 }
 
 function closeEvents() {
   for (const client of eventClients) client.end();
   eventClients.clear();
+  if (eventPing) {
+    clearInterval(eventPing);
+    eventPing = null;
+  }
 }
 
 async function handleSync(req, res, sync) {
@@ -884,9 +910,21 @@ function createServer(allowWrite) {
     if (pull) {
       const origin = req.headers.origin;
       if (origin && origin !== SYNC_ORIGIN) return send(req, res, 403, "origin not allowed", CORS_HEADERS);
-      // Leave out the search fields the index adds to each entry
-      const body = JSON.stringify(pull(), (key, value) => (key.startsWith("_") ? undefined : value));
-      return send(req, res, 200, body, { "Content-Type": "application/json", ...CORS_HEADERS });
+      let cached = pullCache.get(url.pathname);
+      if (!cached) {
+        // Leave out the search fields the index adds to each entry
+        const raw = Buffer.from(JSON.stringify(pull(), (key, value) => (key.startsWith("_") ? undefined : value)));
+        cached = { raw, gzip: raw.length > 1024 ? zlib.gzipSync(raw) : null };
+        pullCache.set(url.pathname, cached);
+      }
+      const useGzip = cached.gzip && /gzip/.test(req.headers["accept-encoding"] || "");
+      const headers = { "Cache-Control": "no-cache", ...SECURITY_HEADERS, "Content-Type": "application/json", ...CORS_HEADERS };
+      if (useGzip) {
+        headers["Content-Encoding"] = "gzip";
+        headers.Vary = "Accept-Encoding";
+      }
+      res.writeHead(200, headers);
+      return res.end(useGzip ? cached.gzip : cached.raw);
     }
 
     const query = QUERIES[url.pathname];
@@ -904,9 +942,31 @@ function createServer(allowWrite) {
     if (!entry) return send(req, res, 404, "not found");
     // Tidal's icons are black and white to match its app
     const file = PROVIDER === "tidal" && entry[0].endsWith(".png") ? `tidal-${entry[0]}` : entry[0];
+    const cacheKey = `${PROVIDER}:${file}`;
+    const sendStatic = (cached) => {
+      if (req.headers["if-none-match"] === cached.etag) {
+        res.writeHead(304, { "Cache-Control": "no-cache", ETag: cached.etag, ...SECURITY_HEADERS });
+        return res.end();
+      }
+      const useGzip = cached.gzip && /gzip/.test(req.headers["accept-encoding"] || "");
+      const headers = { "Cache-Control": "no-cache", ETag: cached.etag, ...SECURITY_HEADERS, "Content-Type": entry[1] };
+      if (useGzip) {
+        headers["Content-Encoding"] = "gzip";
+        headers.Vary = "Accept-Encoding";
+      }
+      res.writeHead(200, headers);
+      res.end(useGzip ? cached.gzip : cached.raw);
+    };
+    const cachedStatic = staticCache.get(cacheKey);
+    if (cachedStatic) return sendStatic(cachedStatic);
     fs.readFile(path.join(PUBLIC_DIR, file), (err, data) => {
       if (err) return send(req, res, 404, "not found");
-      send(req, res, 200, branded(entry[0], data), { "Content-Type": entry[1] });
+      const raw = Buffer.from(branded(entry[0], data));
+      const etag = `"${crypto.createHash("sha1").update(raw).digest("base64url")}"`;
+      const gzip = raw.length > 1024 && entry[1] !== "image/png" ? zlib.gzipSync(raw) : null;
+      const built = { raw, gzip, etag };
+      staticCache.set(cacheKey, built);
+      sendStatic(built);
     });
   });
 }

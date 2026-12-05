@@ -5,6 +5,11 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-05
+
+### Fixed
+- **Performance & stability:** Cached serialized and gzipped sync snapshots, cached static assets with `ETag` / `304` responses, made `orderCache` an LRU cache (size 32), replaced an `O(K^2)` title deduplication scan in `badges.js` with a `Set`, cleaned up errored SSE clients and cleared `eventPing` in `closeEvents()`, and fixed `loadMore()` leaving `loading = true` after a network error.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed
