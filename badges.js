@@ -8,7 +8,7 @@ const REQUEST_TIMEOUT_MS = 20000;
 const CHECK_MS = 5 * 60 * 1000;
 const FULL_REBUILD_MS = 6 * 60 * 60 * 1000;
 const SOURCES = ["n", "p", "j", "s"];
-const NAMES = { n: "Navidrome", p: "Plex", j: "Jellyfin", s: "Spotify", d: "Deemix", t: "Tidarr", k: "slskd", c: "Bandcamp" };
+const NAMES = { n: "Navidrome", p: "Plex", j: "Jellyfin", d: "Deemix", t: "Tidarr", k: "slskd", c: "Bandcamp" };
 const DOWNLOADERS = ["d", "t", "k", "c"];
 
 function readConfig(env = process.env) {
@@ -302,7 +302,7 @@ const navidrome = {
   async call(c, method, params) {
     const salt = crypto.randomBytes(8).toString("hex");
     const token = crypto.createHash("md5").update(c.navidromePassword + salt).digest("hex");
-    const query = new URLSearchParams({ u: c.navidromeUser, t: token, s: salt, v: "1.16.1", c: "spicetify-library", f: "json", ...params });
+    const query = new URLSearchParams({ u: c.navidromeUser, t: token, s: salt, v: "1.16.1", c: "streaming-library", f: "json", ...params });
     const body = (await request(`${c.navidromeUrl}/rest/${method}?${query}`))?.["subsonic-response"];
     if (!body || body.status !== "ok") throw new Error(body?.error?.message || `Navidrome ${method} failed`);
     return body;
@@ -501,8 +501,7 @@ function createBadges(config = readConfig(), { onUpdate = () => {} } = {}) {
     enabled: servers.length > 0,
     status: () => ({ enabled: servers.length > 0, builtAt, failed: Object.keys(errors).map((code) => NAMES[code]) }),
     // The albums saved in this container's own service, matched by their URI
-    setLibraryAlbums(albums, label) {
-      NAMES.s = label;
+    setLibraryAlbums(albums) {
       items.s = albums.map((a) => ({ id: a.uri, title: a.name, artist: a.artist, artists: a.artistNames, uris: [a.uri] }));
       if (index) regroup();
     },
