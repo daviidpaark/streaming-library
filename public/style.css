@@ -85,10 +85,8 @@ button, input, select { font: inherit; }
 .rl-card-meta > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .rl-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 
-.rl-card:hover .rl-play-btn, .rl-card:focus-within .rl-play-btn { opacity: 1; transform: none; }
 .rl-in-library-badge { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0; border: none; border-radius: 500px;
   background: var(--rl-accent); color: var(--rl-on-accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); font-size: 12px; font-weight: 700; }
-.rl-card:hover .rl-in-library-badge.add, .rl-card:focus-within .rl-in-library-badge.add { opacity: 1; }
 
 .rl-singles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .rl-grid + .rl-singles { margin-top: 12px; }
@@ -96,7 +94,6 @@ button, input, select { font: inherit; }
 .rl-single:hover { background: var(--rl-tint); }
 .rl-single .rl-card-artwork-wrapper { width: 48px; height: 48px; flex: none; padding: 0; margin: 0; border-radius: 4px; box-shadow: none; }
 .rl-single .rl-card-text { flex: 1; gap: 2px; }
-.rl-single .rl-play-btn { position: static; flex: none; width: 32px; height: 32px; box-shadow: none; transform: none; }
 .rl-single .rl-in-library-badge { position: static; flex: none; box-shadow: none; }
 
 .rl-edition-badge { flex: none; padding: 2px 8px; border: none; border-radius: 500px; background: var(--rl-tint-strong); color: var(--rl-text); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -187,7 +184,7 @@ a.rl-card-artwork-wrapper { display: block; }
   .rl-card:hover .rl-lib-missing, .rl-lib-missing:focus-within { opacity: 1; }
 }
 
-/* Phones always show three columns, with a tighter card to fit */
+/* Phones show two roomy columns so corner badges and edition pills stay uncluttered */
 @media (max-width: 599px) {
   .rl-title { font-size: 24px; }
   .rl-header { gap: 12px; margin-bottom: 12px; }
@@ -195,20 +192,20 @@ a.rl-card-artwork-wrapper { display: block; }
   .rl-search { flex-basis: 100%; max-width: none; }
   .rl-search input { font-size: 16px; }
   .rl-seg button { padding: 0 10px; }
-  .rl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
+  .rl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
   .rl-singles { grid-template-columns: minmax(0, 1fr); }
   .rl-card-artwork-wrapper { margin-bottom: 8px; }
-  .rl-card:not(.rl-single) .rl-card-title, .rl-artist-name { font-size: 12px; }
-  .rl-card:not(.rl-single) .rl-card-artist, .rl-artist-label { font-size: 11px; }
-  .rl-card-byline { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .rl-card:not(.rl-single) .rl-card-title, .rl-artist-name { font-size: 13px; }
+  .rl-card:not(.rl-single) .rl-card-artist, .rl-artist-label { font-size: 12px; }
+  .rl-card-byline { flex-wrap: wrap; gap: 4px 6px; }
   .rl-card-meta { font-size: 11px; gap: 5px; }
   .rl-card-text { gap: 2px; }
   .rl-card-tracks { display: none; }
   .rl-edition-badge { font-size: 10px; }
-  .rl-in-library-badge { top: 6px; right: 6px; min-width: 18px; width: 18px; height: 18px; }
-  .rl-in-library-badge svg { width: 10px; height: 10px; }
-  .rl-lib-pill { top: 4px; left: 4px; gap: 3px; padding: 3px 4px; }
-  .rl-lib-pill svg { width: 12px; height: 12px; }
+  .rl-in-library-badge { top: 6px; right: 6px; min-width: 22px; width: 22px; height: 22px; }
+  .rl-in-library-badge svg { width: 11px; height: 11px; }
+  .rl-lib-pill { top: 6px; left: 6px; gap: 3px; padding: 3px 5px; }
+  .rl-lib-pill svg { width: 13px; height: 13px; }
   .rl-menu { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); width: auto; max-width: none; max-height: 50vh; }
   .rl-menu-item { min-height: 48px; }
 }

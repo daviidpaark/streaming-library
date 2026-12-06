@@ -5,6 +5,12 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-05
+
+### Changed
+- **Phone layout:** Switched narrow phone grids (`< 600px`) from three columns to two so covers keep room for library badges, saved checks, and edition pills, and removed unused play/add button CSS rules.
+- **Tidal defaults:** Matched default release-type dot colors on `PROVIDER=tidal` to `luna-plugins`.
+
 ## [0.2.2] - 2026-12-05
 
 ### Fixed

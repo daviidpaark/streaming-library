@@ -9,7 +9,11 @@ const STORAGE_STATE = "spicetify-library:state";
 const RELEASE_TYPES = ["album", "ep", "single"];
 const TYPE_NAMES = { album: "Album", ep: "EP", single: "Single" };
 const TYPE_PLURALS = { album: "Albums", ep: "EPs", single: "Singles" };
-const DEFAULT_COLORS = { album: "#e0b766", ep: "#6ec6d8", single: "#bc8edd" };
+const PROVIDER = document.documentElement.dataset.provider === "tidal" ? "tidal" : "spotify";
+const PROVIDER_LABEL = PROVIDER === "tidal" ? "Tidal" : "Spotify";
+const DEFAULT_COLORS = PROVIDER === "tidal"
+  ? { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" }
+  : { album: "#e0b766", ep: "#6ec6d8", single: "#bc8edd" };
 const RANGES = [[7, "Last 7 days"], [14, "Last 14 days"], [30, "Last 30 days"], [60, "Last 60 days"], [90, "Last 90 days"], [0, "All time"], [-1, "Custom dates"]];
 const RELEASE_SORTS = [["newest", "Newest first"], ["oldest", "Oldest first"]];
 const ALBUM_SORTS = [
@@ -142,9 +146,6 @@ async function api(path, params = {}) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
-
-const PROVIDER = document.documentElement.dataset.provider === "tidal" ? "tidal" : "spotify";
-const PROVIDER_LABEL = PROVIDER === "tidal" ? "Tidal" : "Spotify";
 
 function serviceLink(uri) {
   const [, kind, id] = String(uri || "").split(":");
