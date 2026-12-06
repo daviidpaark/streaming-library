@@ -312,3 +312,69 @@ test("both ports hand stored snapshots back to the apps", async () => {
   loadSnapshots();
   assert.equal((await get(syncUrl, "/api/sync/releases")).sync.preReleases.length, 1);
 });
+
+test("spotify: rejects Tidal and incompatible snapshots without clearing stored data or notifying", async () => {
+  const beforeLib = await get(syncUrl, "/api/sync/library");
+  const beforeRel = await get(syncUrl, "/api/sync/releases");
+
+  const controller = new AbortController();
+  const sseRes = await fetch(publicUrl + "/api/events", { signal: controller.signal });
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let sseText = "";
+  const reading = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseText += decoder.decode(value);
+      }
+    } catch {}
+  })();
+
+  const badLibraries = [
+    { albums: [{ uri: "tidal:album:1", name: "Tidal Album", artist: "A" }], artists: [] },
+    { albums: [], artists: [{ uri: "tidal:artist:1", name: "Tidal Artist" }] },
+    [{ uri: "tidal:album:1", name: "Bare Tidal", artist: "A" }],
+    { provider: "tidal", albums: [], artists: [] },
+  ];
+  for (const body of badLibraries) {
+    const res = await put(syncUrl, "/api/library", body);
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /Spotify, not Tidal/);
+  }
+
+  const badReleases = [
+    { items: [{ uri: "tidal:album:1", name: "Tidal Release", artist: "A" }] },
+    { items: [], sync: { preReleases: [{ uri: "tidal:album:5", name: "Soon" }] } },
+    { items: [], sync: { artistTotals: { "tidal:artist:1": 4 } } },
+  ];
+  for (const body of badReleases) {
+    const res = await put(syncUrl, "/api/releases", body);
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /Spotify, not Tidal/);
+  }
+
+  const unknownProvider = await put(syncUrl, "/api/releases", { provider: "apple", items: [] });
+  assert.equal(unknownProvider.status, 409);
+  assert.match(await unknownProvider.text(), /this server is for Spotify$/);
+
+  const incompatible = await put(syncUrl, "/api/library", { albums: [{ uri: "apple:album:1", name: "Other", artist: "A" }], artists: [] });
+  assert.equal(incompatible.status, 400);
+  assert.match(await incompatible.text(), /no valid Spotify entries/);
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  controller.abort();
+  await reading;
+  assert.doesNotMatch(sseText, /event: sync/);
+
+  const afterLib = await get(syncUrl, "/api/sync/library");
+  const afterRel = await get(syncUrl, "/api/sync/releases");
+  assert.deepEqual(afterLib.albums, beforeLib.albums);
+  assert.deepEqual(afterRel.items, beforeRel.items);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "library.json"), "utf8")).albums, beforeLib.albums);
+
+  const validEmpty = await put(syncUrl, "/api/library", { provider: "spotify", albums: [], artists: [] });
+  assert.equal(validEmpty.status, 200);
+  await put(syncUrl, "/api/library", LIBRARY);
+});

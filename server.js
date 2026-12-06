@@ -22,6 +22,7 @@ const PROVIDER = PROVIDERS[process.env.PROVIDER] ? process.env.PROVIDER : "spoti
 const { label: PROVIDER_LABEL, preRelease: PRE_RELEASE_PREFIX } = PROVIDERS[PROVIDER];
 const ALBUM_PREFIX = `${PROVIDER}:album:`;
 const ARTIST_PREFIX = `${PROVIDER}:artist:`;
+const OTHER_PROVIDERS = Object.keys(PROVIDERS).filter((p) => p !== PROVIDER);
 // Only the service's desktop client may push from a browser context, so a web page opened on a
 // LAN device cannot overwrite the snapshots. Pushes from the TidaLuna plugins run in Node and send no Origin.
 const SYNC_ORIGIN = process.env.SYNC_ORIGIN || PROVIDERS[PROVIDER].origin;
@@ -700,14 +701,87 @@ function writeSnapshot(file, snapshot) {
   return done;
 }
 
+function foreignProviderOf(uri) {
+  if (typeof uri !== "string") return null;
+  for (const other of OTHER_PROVIDERS) {
+    if (uri.startsWith(`${other}:`)) return other;
+  }
+  return null;
+}
+
+function findForeignInList(list, withArtistUri = false) {
+  if (!Array.isArray(list)) return null;
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const found = foreignProviderOf(entry.uri) || (withArtistUri ? foreignProviderOf(entry.artistUri) : null);
+    if (found) return found;
+  }
+  return null;
+}
+
+function findForeignInKeys(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  for (const key of Object.keys(obj)) {
+    const found = foreignProviderOf(key);
+    if (found) return found;
+  }
+  return null;
+}
+
+function validateSnapshot(input, foreign, rawCount, keptCount) {
+  if (input.provider !== undefined && input.provider !== null && input.provider !== "" && input.provider !== PROVIDER) {
+    const other = Object.hasOwn(PROVIDERS, input.provider) ? PROVIDERS[input.provider].label : null;
+    return {
+      status: 409,
+      error: other ? `wrong provider: this server is for ${PROVIDER_LABEL}, not ${other}` : `wrong provider: this server is for ${PROVIDER_LABEL}`,
+    };
+  }
+  if (foreign) {
+    return { status: 409, error: `wrong provider: this server is for ${PROVIDER_LABEL}, not ${PROVIDERS[foreign].label}` };
+  }
+  if (rawCount > 0 && keptCount === 0) {
+    return { status: 400, error: `incompatible snapshot: no valid ${PROVIDER_LABEL} entries` };
+  }
+  return null;
+}
+
+function inspectLibraryInput(input) {
+  const rawAlbums = Array.isArray(input.albums) ? input.albums : [];
+  const rawArtists = Array.isArray(input.artists) ? input.artists : [];
+  const albums = cleanAlbums(rawAlbums);
+  const artists = cleanArtists(rawArtists);
+  const foreign = findForeignInList(rawAlbums, true) || findForeignInList(rawArtists);
+  const invalid = validateSnapshot(input, foreign, rawAlbums.length + rawArtists.length, albums.length + artists.length);
+  return { albums, artists, invalid };
+}
+
+function inspectReleasesInput(input) {
+  const rawItems = Array.isArray(input.items) ? input.items : [];
+  const rawSync = input.sync && typeof input.sync === "object" && !Array.isArray(input.sync) ? input.sync : null;
+  const rawPreReleases = Array.isArray(rawSync?.preReleases) ? rawSync.preReleases : [];
+  const rawArtistTotals =
+    rawSync?.artistTotals && typeof rawSync.artistTotals === "object" && !Array.isArray(rawSync.artistTotals)
+      ? Object.keys(rawSync.artistTotals)
+      : [];
+  const items = cleanAlbums(rawItems);
+  const sync = cleanReleaseSync(rawSync);
+  const foreign = findForeignInList(rawItems, true) || findForeignInList(rawPreReleases, true) || findForeignInKeys(rawSync?.artistTotals);
+  const rawCount = rawItems.length + rawPreReleases.length + rawArtistTotals.length;
+  const keptCount = items.length + sync.preReleases.length + Object.keys(sync.artistTotals).length;
+  const invalid = validateSnapshot(input, foreign, rawCount, keptCount);
+  return { items, sync, invalid };
+}
+
 // A bare array is accepted too, which is the shape of Random Library's JSON export
 const SYNCS = {
   "/api/library": async (body) => {
     const input = Array.isArray(body) ? { albums: body } : body;
+    const { albums, artists, invalid } = inspectLibraryInput(input);
+    if (invalid) return invalid;
     const next = {
       syncedAt: new Date().toISOString(),
-      albums: cleanAlbums(input.albums),
-      artists: cleanArtists(input.artists),
+      albums,
+      artists,
       groupColors: cleanColors(input.groupColors),
     };
     await writeSnapshot(LIBRARY_FILE, next);
@@ -716,10 +790,12 @@ const SYNCS = {
   },
   "/api/releases": async (body) => {
     const input = Array.isArray(body) ? { items: body } : body;
+    const { items, sync, invalid } = inspectReleasesInput(input);
+    if (invalid) return invalid;
     const settings = input.settings && typeof input.settings === "object" ? input.settings : {};
     const next = {
       syncedAt: new Date().toISOString(),
-      items: cleanAlbums(input.items),
+      items,
       settings: {
         groupColors: cleanColors(settings.groupColors),
         groupBy: oneOf(settings.groupBy, GROUP_MODES),
@@ -728,7 +804,7 @@ const SYNCS = {
         sortOrder: oneOf(settings.sortOrder, SORT_ORDERS),
         allowedTypes: cleanTypes(settings.allowedTypes),
       },
-      sync: cleanReleaseSync(input.sync),
+      sync,
     };
     await writeSnapshot(RELEASES_FILE, next);
     releases = next;
@@ -748,21 +824,25 @@ function loadSnapshots() {
   const lib = readSnapshot(LIBRARY_FILE);
   if (lib) {
     const input = Array.isArray(lib) ? { albums: lib } : lib;
+    const { albums, artists, invalid } = inspectLibraryInput(input);
+    if (invalid) console.warn(`library snapshot on disk (${LIBRARY_FILE}): ${invalid.error}`);
     library = {
       syncedAt: input.syncedAt || null,
-      albums: cleanAlbums(input.albums),
-      artists: cleanArtists(input.artists),
+      albums,
+      artists,
       groupColors: cleanColors(input.groupColors),
     };
   }
   const rel = readSnapshot(RELEASES_FILE);
   if (rel) {
     const input = Array.isArray(rel) ? { items: rel } : rel;
+    const { items, sync, invalid } = inspectReleasesInput(input);
+    if (invalid) console.warn(`releases snapshot on disk (${RELEASES_FILE}): ${invalid.error}`);
     releases = {
       syncedAt: input.syncedAt || null,
-      items: cleanAlbums(input.items),
+      items,
       settings: input.settings || {},
-      sync: cleanReleaseSync(input.sync),
+      sync,
     };
   }
   rebuildIndex();
@@ -867,6 +947,7 @@ async function handleSync(req, res, sync) {
   }
   if (!body || typeof body !== "object") return send(req, res, 400, "expected a JSON snapshot", CORS_HEADERS);
   const result = await sync(body);
+  if (result.error) return send(req, res, result.status, result.error, CORS_HEADERS);
   rebuildIndex();
   sendJson(req, res, 200, result, CORS_HEADERS);
   broadcast(`event: sync\ndata: ${new URL(req.url, "http://localhost").pathname.split("/").pop()}`);

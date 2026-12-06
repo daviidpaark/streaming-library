@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "streaming-library-tidal-"));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "streaming-library-tidal-"));
+process.env.DATA_DIR = dataDir;
 process.env.PROVIDER = "tidal";
 const { createServer, loadSnapshots, closeEvents } = require("../server.js");
 
@@ -28,15 +29,16 @@ before(async () => {
 after(() => {
   closeEvents();
   for (const server of servers) server.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("tidal: keeps only tidal entries and names the service", async () => {
   const res = await put("/api/library", {
     albums: [
       { uri: "tidal:album:1", name: "Kept", artist: "A", artistUri: "tidal:artist:9", imageUrl: "https://resources.tidal.com/images/a/b/640x640.jpg" },
-      { uri: "spotify:album:2", name: "Dropped", artist: "A" },
+      { uri: "tidal:playlist:2", name: "Dropped", artist: "A" },
     ],
-    artists: [{ uri: "tidal:artist:9", name: "A" }, { uri: "spotify:artist:8", name: "B" }],
+    artists: [{ uri: "tidal:artist:9", name: "A" }, { uri: "tidal:track:8", name: "B" }],
   });
   assert.deepEqual(await res.json(), { albums: 1, artists: 1 });
 
@@ -55,7 +57,7 @@ test("tidal: keeps only tidal entries and names the service", async () => {
 test("tidal: not-yet-released albums are kept for Coming Soon, and Tidal's origin may push", async () => {
   const res = await put(
     "/api/releases",
-    { items: [], sync: { preReleases: [{ uri: "tidal:album:5", name: "Soon", artist: "A", releaseDate: "2999-01-01" }, { uri: "spotify:prerelease:6", name: "No" }] } },
+    { items: [], sync: { preReleases: [{ uri: "tidal:album:5", name: "Soon", artist: "A", releaseDate: "2999-01-01" }, { uri: "tidal:track:6", name: "No" }] } },
     { Origin: "https://desktop.tidal.com" },
   );
   assert.equal(res.status, 200);
@@ -64,4 +66,59 @@ test("tidal: not-yet-released albums are kept for Coming Soon, and Tidal's origi
 
   const refused = await put("/api/releases", { items: [] }, { Origin: "https://xpui.app.spotify.com" });
   assert.equal(refused.status, 403);
+});
+
+test("tidal: rejects Spotify and incompatible snapshots without clearing stored data", async () => {
+  const beforeLib = await (await fetch(syncUrl + "/api/sync/library")).json();
+  const beforeRel = await (await fetch(syncUrl + "/api/sync/releases")).json();
+
+  const badLibraries = [
+    { albums: [{ uri: "spotify:album:2", name: "Wrong", artist: "A" }], artists: [] },
+    { albums: [], artists: [{ uri: "spotify:artist:8", name: "Wrong" }] },
+    [{ uri: "spotify:album:2", name: "Bare Array", artist: "A" }],
+    {
+      albums: [
+        { uri: "tidal:album:1", name: "Kept", artist: "A" },
+        { uri: "spotify:album:2", name: "Mixed", artist: "A" },
+      ],
+      artists: [],
+    },
+    { provider: "spotify", albums: [], artists: [] },
+  ];
+  for (const body of badLibraries) {
+    const res = await put("/api/library", body);
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /Tidal, not Spotify/);
+  }
+
+  const badReleases = [
+    { items: [{ uri: "spotify:album:2", name: "Wrong", artist: "A" }] },
+    { items: [], sync: { preReleases: [{ uri: "spotify:prerelease:6", name: "Soon" }] } },
+    { items: [], sync: { artistTotals: { "spotify:artist:8": 3 } } },
+  ];
+  for (const body of badReleases) {
+    for (const headers of [{}, { Origin: "https://desktop.tidal.com" }]) {
+      const res = await put("/api/releases", body, headers);
+      assert.equal(res.status, 409);
+      assert.match(await res.text(), /Tidal, not Spotify/);
+    }
+  }
+
+  const badForeign = await put("/api/library", { albums: [{ uri: "apple:album:1", name: "Other", artist: "A" }], artists: [] });
+  assert.equal(badForeign.status, 400);
+  assert.match(await badForeign.text(), /no valid Tidal entries/);
+
+  const goodWithProvider = await put("/api/library", {
+    provider: "tidal",
+    albums: beforeLib.albums,
+    artists: beforeLib.artists,
+  });
+  assert.equal(goodWithProvider.status, 200);
+
+  const afterLib = await (await fetch(syncUrl + "/api/sync/library")).json();
+  const afterRel = await (await fetch(syncUrl + "/api/sync/releases")).json();
+  assert.deepEqual(afterLib.albums, beforeLib.albums);
+  assert.deepEqual(afterLib.artists, beforeLib.artists);
+  assert.deepEqual(afterRel.sync.preReleases, beforeRel.sync.preReleases);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "library.json"), "utf8")).albums, beforeLib.albums);
 });

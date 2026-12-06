@@ -5,6 +5,11 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-06
+
+### Fixed
+- **Provider validation:** Reject `PUT /api/library` and `PUT /api/releases` pushes from another provider (`409`) or non-empty snapshots with no valid entries for the container's `PROVIDER` (`400`), preserving the stored library and releases instead of overwriting them with empty data.
+
 ## [0.2.3] - 2026-12-05
 
 ### Changed
