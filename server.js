@@ -159,6 +159,7 @@ function cleanAlbums(input) {
       type,
       releaseDate: text(entry.releaseDate) || text(entry.year),
       trackCount,
+      ...(entry.explicit === true ? { explicit: true } : {}),
     });
   }
   return albums;
@@ -190,6 +191,7 @@ function cleanReleaseSync(input) {
         type: RELEASE_TYPES.includes(entry.type) ? entry.type : "album",
         releaseDate: text(entry.releaseDate),
         trackCount: Number(entry.trackCount) || 0,
+        ...(entry.explicit === true ? { explicit: true } : {}),
       }));
   }
   const checkedAt = Number(input.preReleaseCheckedAt);
@@ -233,6 +235,43 @@ function withSearch(item, searchText) {
   return item;
 }
 
+// Both Spotify and Tidal list identical releases under multiple IDs (such as clean/explicit or
+// audio-format editions); identical copies count as one, preferring the saved copy, then explicit.
+function makeArtistKeyOf() {
+  const cache = new Map();
+  return (name) => {
+    let key = cache.get(name);
+    if (key === undefined) {
+      key = normalizeAlbumTitle(name);
+      cache.set(name, key);
+    }
+    return key;
+  };
+}
+
+function dropDuplicateReleases(list, savedUris, artistKeyOf) {
+  const copies = new Map();
+  for (const item of list) {
+    const key = `${item.name.toLowerCase().trim()}|${item.trackCount}|${artistKeyOf(item.artist)}`;
+    const other = copies.get(key);
+    const better =
+      other === undefined ||
+      (savedUris.has(item.uri) && !savedUris.has(other.uri)) ||
+      (!savedUris.has(other.uri) && item.explicit && !other.explicit);
+    if (better) copies.set(key, item);
+  }
+  return [...copies.values()];
+}
+
+function dedupeReleases(items, sync) {
+  const savedUris = new Set(library.albums.map((a) => a.uri));
+  const artistKeyOf = makeArtistKeyOf();
+  const dedupedItems = dropDuplicateReleases(items, savedUris, artistKeyOf);
+  const dedupedPre = dropDuplicateReleases(sync.preReleases, savedUris, artistKeyOf);
+  const dropped = items.length - dedupedItems.length + (sync.preReleases.length - dedupedPre.length);
+  return { items: dedupedItems, sync: { ...sync, preReleases: dedupedPre }, dropped };
+}
+
 function rebuildIndex() {
   orderCache.clear();
   pullCache.clear();
@@ -261,15 +300,7 @@ function rebuildIndex() {
     if (list) list.push(item);
     else byArtist.set(key, [item]);
   };
-  const artistKeyCache = new Map();
-  const artistKeyOf = (name) => {
-    let key = artistKeyCache.get(name);
-    if (key === undefined) {
-      key = normalizeAlbumTitle(name);
-      artistKeyCache.set(name, key);
-    }
-    return key;
-  };
+  const artistKeyOf = makeArtistKeyOf();
 
   const items = releases.items.map((r) => {
     const item = withSearch(r, `${r.name} ${r.artist}`);
@@ -280,7 +311,11 @@ function rebuildIndex() {
     return item;
   });
 
-  index = { albums, artists, items, byArtist, savedUris, savedNames, savedExactNames, artistKeyOf, discover: null };
+  const preReleases = releases.sync.preReleases
+    .map((r) => withSearch({ ...r, _day: normalizeDay(r.releaseDate) }, `${r.name} ${r.artist}`))
+    .sort((a, b) => (a._day || "9999").localeCompare(b._day || "9999"));
+
+  index = { albums, artists, items, preReleases, byArtist, savedUris, savedNames, savedExactNames, artistKeyOf, discover: null };
   badges.setLibraryAlbums(library.albums, PROVIDER_LABEL);
 }
 
@@ -640,10 +675,7 @@ const QUERIES = {
   "/api/upcoming": (params) => {
     const from = params.get("from") || "";
     const matcher = createMatcher(params.get("q"));
-    const items = releases.sync.preReleases
-      .map((r) => withSearch({ ...r, _day: normalizeDay(r.releaseDate) }, `${r.name} ${r.artist}`))
-      .filter((r) => (!from || !r._day || r._day >= from) && (!matcher || matcher(r)))
-      .sort((a, b) => (a._day || "9999").localeCompare(b._day || "9999"));
+    const items = index.preReleases.filter((r) => (!from || !r._day || r._day >= from) && (!matcher || matcher(r)));
     return { items: items.map((r) => ({ ...publicAlbum(r, false), day: r._day })) };
   },
 
@@ -699,6 +731,20 @@ function writeSnapshot(file, snapshot) {
   const done = writeQueue.then(run);
   writeQueue = done.catch(() => {});
   return done;
+}
+
+function writeSnapshotSync(file, snapshot) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${file}.${process.pid}.${++writeCount}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(snapshot));
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {}
+    throw err;
+  }
 }
 
 function foreignProviderOf(uri) {
@@ -790,8 +836,9 @@ const SYNCS = {
   },
   "/api/releases": async (body) => {
     const input = Array.isArray(body) ? { items: body } : body;
-    const { items, sync, invalid } = inspectReleasesInput(input);
+    const { items: rawItems, sync: rawSync, invalid } = inspectReleasesInput(input);
     if (invalid) return invalid;
+    const { items, sync } = dedupeReleases(rawItems, rawSync);
     const settings = input.settings && typeof input.settings === "object" ? input.settings : {};
     const next = {
       syncedAt: new Date().toISOString(),
@@ -836,14 +883,23 @@ function loadSnapshots() {
   const rel = readSnapshot(RELEASES_FILE);
   if (rel) {
     const input = Array.isArray(rel) ? { items: rel } : rel;
-    const { items, sync, invalid } = inspectReleasesInput(input);
+    const { items: rawItems, sync: rawSync, invalid } = inspectReleasesInput(input);
     if (invalid) console.warn(`releases snapshot on disk (${RELEASES_FILE}): ${invalid.error}`);
+    const { items, sync, dropped } = dedupeReleases(rawItems, rawSync);
     releases = {
       syncedAt: input.syncedAt || null,
       items,
       settings: input.settings || {},
       sync,
     };
+    if (dropped > 0) {
+      try {
+        writeSnapshotSync(RELEASES_FILE, releases);
+        console.log(`cleaned ${dropped} duplicate release(s) from ${RELEASES_FILE}`);
+      } catch (err) {
+        console.warn(`could not write cleaned releases snapshot (${RELEASES_FILE}):`, err.message);
+      }
+    }
   }
   rebuildIndex();
 }

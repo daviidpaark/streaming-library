@@ -1,6 +1,6 @@
 {
   "name": "streaming-library",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Mobile web copy of the Random Library and Release List apps for Spotify and Tidal",
   "license": "MIT",
   "private": true,

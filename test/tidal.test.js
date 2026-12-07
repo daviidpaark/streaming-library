@@ -122,3 +122,53 @@ test("tidal: rejects Spotify and incompatible snapshots without clearing stored 
   assert.deepEqual(afterRel.sync.preReleases, beforeRel.sync.preReleases);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "library.json"), "utf8")).albums, beforeLib.albums);
 });
+
+test("tidal: collapses duplicate releases in releases, discover, artist discographies, and upcoming", async () => {
+  await put("/api/library", {
+    albums: [{ uri: "tidal:album:saved2", name: "Same Title", artist: "Artist A", artistUri: "tidal:artist:1", type: "album", releaseDate: "2026-12-04", trackCount: 10 }],
+    artists: [{ uri: "tidal:artist:1", name: "Artist A" }],
+  });
+  await put("/api/releases", {
+    items: [
+      { uri: "tidal:album:dup1", name: "Same Title", artist: "Artist A", artistUri: "tidal:artist:1", type: "album", releaseDate: "2026-12-04", trackCount: 10 },
+      { uri: "tidal:album:saved2", name: "same title", artist: "artist a", artistUri: "tidal:artist:1", type: "album", releaseDate: "2026-12-04", trackCount: 10 },
+      { uri: "tidal:album:clean", name: "Unsaved Cut", artist: "Artist A", artistUri: "tidal:artist:1", type: "single", releaseDate: "2026-12-03", trackCount: 1 },
+      { uri: "tidal:album:explicit", name: "Unsaved Cut", artist: "Artist A", artistUri: "tidal:artist:1", type: "single", releaseDate: "2026-12-03", trackCount: 1, explicit: true },
+      { uri: "tidal:album:albumcut", name: "Unsaved Cut", artist: "Artist A", artistUri: "tidal:artist:1", type: "album", releaseDate: "2026-12-05", trackCount: 10 },
+    ],
+    sync: {
+      preReleases: [
+        { uri: "tidal:album:pre1", name: "In Waves", artist: "Oklou, rob", type: "album", releaseDate: "2999-01-01", trackCount: 12 },
+        { uri: "tidal:album:pre2", name: "In Waves", artist: "Oklou, Rob", type: "album", releaseDate: "2999-01-01", trackCount: 12, explicit: true },
+      ],
+    },
+  });
+
+  const meta = await (await fetch(syncUrl + "/api/meta")).json();
+  assert.equal(meta.releases.count, 3);
+
+  const rel = await (await fetch(syncUrl + "/api/releases")).json();
+  assert.deepEqual(
+    rel.items.map((r) => r.uri),
+    ["tidal:album:albumcut", "tidal:album:saved2", "tidal:album:explicit"],
+  );
+  assert.equal(rel.items[1].isSaved, true);
+
+  const discover = await (await fetch(syncUrl + "/api/discover?types=album,ep,single&saved=1&sort=name-asc")).json();
+  assert.deepEqual(
+    discover.items.map((r) => [r.uri, r.editions?.length]),
+    [
+      ["tidal:album:saved2", undefined],
+      ["tidal:album:albumcut", 2],
+    ],
+  );
+
+  const artist = await (await fetch(syncUrl + "/api/artist?uri=tidal:artist:1")).json();
+  assert.equal(artist.items.length, 2);
+  const sameTitle = artist.items.find((a) => a.name.toLowerCase() === "same title");
+  assert.equal(sameTitle.uri, "tidal:album:saved2");
+  assert.equal(sameTitle.editions, undefined);
+
+  const upcoming = await (await fetch(syncUrl + "/api/upcoming")).json();
+  assert.deepEqual(upcoming.items.map((r) => r.uri), ["tidal:album:pre2"]);
+});

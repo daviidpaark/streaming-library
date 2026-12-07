@@ -5,6 +5,11 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-06
+
+### Fixed
+- **Duplicate releases:** Stripped duplicate catalog entries (same title, track count, and artist) from `releases.json` on push and cleaned legacy snapshots on startup for both Spotify and Tidal, preferring saved copies and then explicit versions.
+
 ## [0.2.4] - 2026-12-06
 
 ### Fixed

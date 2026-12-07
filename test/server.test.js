@@ -378,3 +378,50 @@ test("spotify: rejects Tidal and incompatible snapshots without clearing stored 
   assert.equal(validEmpty.status, 200);
   await put(syncUrl, "/api/library", LIBRARY);
 });
+
+test("spotify: collapses duplicate releases on push and cleans legacy snapshots on startup", async () => {
+  const duplicatePayload = {
+    items: [
+      { uri: "spotify:album:dup1", name: "First Album", artist: "Artist One", artistUri: ARTIST.uri, type: "album", releaseDate: "2020-05-01", trackCount: 10 },
+      { uri: "spotify:album:saved1", name: "first album", artist: "artist one", artistUri: ARTIST.uri, type: "album", releaseDate: "2020-05-01", trackCount: 10 },
+      { uri: "spotify:album:dup2a", name: "Mirror Cut", artist: "Artist One", artistUri: ARTIST.uri, type: "single", releaseDate: "2020-05-02", trackCount: 1 },
+      { uri: "spotify:album:dup2b", name: "Mirror Cut", artist: "Artist One", artistUri: ARTIST.uri, type: "single", releaseDate: "2020-05-02", trackCount: 1 },
+    ],
+  };
+  const pushed = await (await put(syncUrl, "/api/releases", duplicatePayload)).json();
+  assert.equal(pushed.items, 2);
+
+  assert.equal((await get(publicUrl, "/api/meta")).releases.count, 2);
+  const rel = await get(publicUrl, "/api/releases");
+  assert.deepEqual(
+    rel.items.map((r) => r.uri),
+    ["spotify:album:dup2a", "spotify:album:saved1"],
+  );
+  assert.equal(rel.items[1].isSaved, true);
+
+  const discover = await get(publicUrl, "/api/discover?types=album,ep,single&saved=1&sort=name-asc");
+  assert.deepEqual(
+    discover.items.map((r) => [r.uri, r.editions?.length]),
+    [
+      ["spotify:album:saved1", undefined],
+      ["spotify:album:dup2a", undefined],
+    ],
+  );
+
+  const artist = await get(publicUrl, "/api/artist?uri=" + ARTIST.uri);
+  assert.equal(artist.items.length, 2);
+  assert.equal(artist.items.find((a) => a.name.toLowerCase() === "first album").editions, undefined);
+
+  assert.equal((await get(syncUrl, "/api/sync/releases")).items.length, 2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "releases.json"), "utf8")).items.length, 2);
+
+  // Legacy releases.json on disk with duplicates is cleaned automatically on startup
+  fs.writeFileSync(path.join(dataDir, "releases.json"), JSON.stringify({ syncedAt: pushed.syncedAt, ...duplicatePayload }));
+  loadSnapshots();
+  assert.equal((await get(publicUrl, "/api/releases")).total, 2);
+  assert.equal((await get(syncUrl, "/api/sync/releases")).items.length, 2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "releases.json"), "utf8")).items.length, 2);
+  assert.deepEqual(fs.readdirSync(dataDir).filter((name) => name.endsWith(".tmp")), []);
+
+  await put(syncUrl, "/api/releases", RELEASES);
+});
