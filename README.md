@@ -87,7 +87,7 @@ To build the image yourself, replace `image:` with `build: .` in a clone of this
 
 The server can mark albums that are also in your music libraries, so a phone without browser extensions gets the same icons as the [Library Badges](https://github.com/daviidpaark/library-badges) userscript. The server holds the logins and does the matching; pages only receive the resulting links, so no login ever reaches a browser. Badges are off until at least one library server is configured, and each device turns them on under **Settings → Library Badges**.
 
-Albums in a library get its icon in the cover's corner, linking to the album there. Albums Navidrome doesn't have get a **↓** to your chosen downloader (resting the mouse on the icons, or tapping them, lists every link), and a **?** when Navidrome probably has them under another title or credit. Only music is matched, and the streaming copy is left out because the In Library check already shows it.
+Albums in a library get an icon in the cover's corner (Navidrome, Plex and Jellyfin share one icon on the cover), linking to the album there. Albums Navidrome doesn't have get a **↓** to your chosen downloader (resting the mouse on the icons, or tapping them, lists every server and link), and a **?** when Navidrome probably has them under another title or credit. Only music is matched, and the streaming copy is left out because the In Library check already shows it.
 
 The server fetches every album list when it starts and every six hours, and checks each library's newest album every five minutes to pick up additions sooner. A server that can't be reached keeps its last list, and Settings names it.
 

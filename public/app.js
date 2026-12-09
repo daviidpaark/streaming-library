@@ -365,7 +365,12 @@ function libraryBadges(badges) {
     if (strip.childElementCount) strip.appendChild(el("span", "rl-lib-sep"));
     strip.append(...links);
   };
-  if (badges.have) add(...badges.have.map((link) => libraryLink(link)));
+  if (badges.have?.length) {
+    const primary = badges.have[0];
+    const names = badges.have.map((link) => link.title.match(/^In ([^()]+?)(?:\s*\(|$)/)?.[1]).filter(Boolean);
+    const title = names.length > 1 ? primary.title.replace(names[0], names.join(", ")) : primary.title;
+    add(libraryLink({ ...primary, title }));
+  }
   if (badges.maybe) {
     const link = libraryLink(badges.maybe, "rl-lib-maybe");
     link.append("?");
