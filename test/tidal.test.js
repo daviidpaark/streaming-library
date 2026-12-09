@@ -104,9 +104,13 @@ test("tidal: rejects Spotify and incompatible snapshots without clearing stored 
     }
   }
 
-  const badForeign = await put("/api/library", { albums: [{ uri: "apple:album:1", name: "Other", artist: "A" }], artists: [] });
+  const badForeign = await put("/api/library", { albums: [{ uri: "qobuz:album:1", name: "Other", artist: "A" }], artists: [] });
   assert.equal(badForeign.status, 400);
   assert.match(await badForeign.text(), /no valid Tidal entries/);
+
+  const badApple = await put("/api/library", { albums: [{ uri: "apple:album:1", name: "Other", artist: "A" }], artists: [] });
+  assert.equal(badApple.status, 409);
+  assert.match(await badApple.text(), /Tidal, not Apple Music/);
 
   const goodWithProvider = await put("/api/library", {
     provider: "tidal",

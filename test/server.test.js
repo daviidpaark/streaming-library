@@ -355,13 +355,17 @@ test("spotify: rejects Tidal and incompatible snapshots without clearing stored 
     assert.match(await res.text(), /Spotify, not Tidal/);
   }
 
-  const unknownProvider = await put(syncUrl, "/api/releases", { provider: "apple", items: [] });
+  const unknownProvider = await put(syncUrl, "/api/releases", { provider: "qobuz", items: [] });
   assert.equal(unknownProvider.status, 409);
   assert.match(await unknownProvider.text(), /this server is for Spotify$/);
 
-  const incompatible = await put(syncUrl, "/api/library", { albums: [{ uri: "apple:album:1", name: "Other", artist: "A" }], artists: [] });
+  const incompatible = await put(syncUrl, "/api/library", { albums: [{ uri: "qobuz:album:1", name: "Other", artist: "A" }], artists: [] });
   assert.equal(incompatible.status, 400);
   assert.match(await incompatible.text(), /no valid Spotify entries/);
+
+  const appleLib = await put(syncUrl, "/api/library", { albums: [{ uri: "apple:album:1", name: "Apple", artist: "A" }], artists: [] });
+  assert.equal(appleLib.status, 409);
+  assert.match(await appleLib.text(), /Spotify, not Apple Music/);
 
   await new Promise((resolve) => setTimeout(resolve, 50));
   controller.abort();

@@ -1,5 +1,5 @@
 // Streaming Library: a browsable mobile copy of the Random Library and Release List apps for Spotify
-// (Spicetify) or Tidal (TidaLuna), built from snapshots those apps push. One container serves one service.
+// (Spicetify), Tidal (TidaLuna), or Apple Music, built from snapshots pushed to it. One container serves one service.
 // PORT is read-only and safe to publish; SYNC_PORT also accepts pushes and stays on the LAN.
 const crypto = require("node:crypto");
 const http = require("node:http");
@@ -17,8 +17,10 @@ const DATA_DIR = process.env.DATA_DIR || "/data";
 const PROVIDERS = {
   spotify: { label: "Spotify", origin: "https://xpui.app.spotify.com", preRelease: "spotify:prerelease:" },
   tidal: { label: "Tidal", origin: "https://desktop.tidal.com", preRelease: "tidal:album:" },
+  apple: { label: "Apple Music", origin: "https://music.apple.com", preRelease: "apple:album:" },
 };
 const PROVIDER = PROVIDERS[process.env.PROVIDER] ? process.env.PROVIDER : "spotify";
+const STOREFRONT = /^[a-z]{2}$/i.test(process.env.STOREFRONT || "") ? process.env.STOREFRONT.toLowerCase() : "us";
 const { label: PROVIDER_LABEL, preRelease: PRE_RELEASE_PREFIX } = PROVIDERS[PROVIDER];
 const ALBUM_PREFIX = `${PROVIDER}:album:`;
 const ARTIST_PREFIX = `${PROVIDER}:artist:`;
@@ -1019,12 +1021,12 @@ const PULLS = {
 // The page and manifest name the service; the page also tells the script which one it is
 function branded(file, data) {
   if (PROVIDER === "spotify") return data;
-  if (file.endsWith(".svg")) return data.toString("utf8").replaceAll("#1ed760", "#ffffff");
+  if (file.endsWith(".svg")) return data.toString("utf8").replaceAll("#1ed760", PROVIDER === "apple" ? "#fa233b" : "#ffffff");
   if (!/\.(html|webmanifest)$/.test(file)) return data;
   return data
     .toString("utf8")
     .replaceAll("Spotify", PROVIDER_LABEL)
-    .replace('data-provider="spotify"', `data-provider="${PROVIDER}"`);
+    .replace('data-provider="spotify"', `data-provider="${PROVIDER}"${PROVIDER === "apple" ? ` data-storefront="${STOREFRONT}"` : ""}`);
 }
 
 function createServer(allowWrite) {
@@ -1077,8 +1079,8 @@ function createServer(allowWrite) {
 
     const entry = STATIC_FILES[url.pathname];
     if (!entry) return send(req, res, 404, "not found");
-    // Tidal's icons are black and white to match its app
-    const file = PROVIDER === "tidal" && entry[0].endsWith(".png") ? `tidal-${entry[0]}` : entry[0];
+    // Non-Spotify providers use service-specific PNG icons
+    const file = PROVIDER !== "spotify" && entry[0].endsWith(".png") ? `${PROVIDER}-${entry[0]}` : entry[0];
     const cacheKey = `${PROVIDER}:${file}`;
     const sendStatic = (cached) => {
       if (req.headers["if-none-match"] === cached.etag) {

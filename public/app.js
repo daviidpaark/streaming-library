@@ -1,5 +1,5 @@
 // Mobile copy of the Random Library and Release List apps. All data comes from the server in pages;
-// albums and artists open in the service the server holds (Spotify or Tidal) through its web links.
+// albums and artists open in the service the server holds (Spotify, Tidal, or Apple Music) through its web links.
 const BATCH_SIZE = 60;
 const MAX_PAGE_SIZE = 200;
 const SYNC_RETRY_MS = 2000;
@@ -9,11 +9,15 @@ const STORAGE_STATE = "spicetify-library:state";
 const RELEASE_TYPES = ["album", "ep", "single"];
 const TYPE_NAMES = { album: "Album", ep: "EP", single: "Single" };
 const TYPE_PLURALS = { album: "Albums", ep: "EPs", single: "Singles" };
-const PROVIDER = document.documentElement.dataset.provider === "tidal" ? "tidal" : "spotify";
-const PROVIDER_LABEL = PROVIDER === "tidal" ? "Tidal" : "Spotify";
-const DEFAULT_COLORS = PROVIDER === "tidal"
-  ? { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" }
-  : { album: "#e0b766", ep: "#6ec6d8", single: "#bc8edd" };
+const PROVIDERS = {
+  spotify: { label: "Spotify", colors: { album: "#e0b766", ep: "#6ec6d8", single: "#bc8edd" } },
+  tidal: { label: "Tidal", colors: { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" } },
+  apple: { label: "Apple Music", colors: { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" } },
+};
+const PROVIDER = PROVIDERS[document.documentElement.dataset.provider] ? document.documentElement.dataset.provider : "spotify";
+const PROVIDER_LABEL = PROVIDERS[PROVIDER].label;
+const DEFAULT_COLORS = PROVIDERS[PROVIDER].colors;
+const STOREFRONT = document.documentElement.dataset.storefront || "us";
 const RANGES = [[7, "Last 7 days"], [14, "Last 14 days"], [30, "Last 30 days"], [60, "Last 60 days"], [90, "Last 90 days"], [0, "All time"], [-1, "Custom dates"]];
 const RELEASE_SORTS = [["newest", "Newest first"], ["oldest", "Oldest first"]];
 const ALBUM_SORTS = [
@@ -150,7 +154,9 @@ async function api(path, params = {}) {
 function serviceLink(uri) {
   const [, kind, id] = String(uri || "").split(":");
   if (!id) return "";
-  return PROVIDER === "tidal" ? `https://tidal.com/${kind}/${id}` : `https://open.spotify.com/${kind}/${id}`;
+  if (PROVIDER === "tidal") return `https://tidal.com/${kind}/${id}`;
+  if (PROVIDER === "apple") return `https://music.apple.com/${STOREFRONT}/${kind}/${id}`;
+  return `https://open.spotify.com/${kind}/${id}`;
 }
 
 function iconButton(label, icon, onClick) {

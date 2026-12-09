@@ -5,6 +5,11 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-09
+
+### Added
+- **Apple Music:** `PROVIDER=apple` runs an Apple Music copy fed by `library_import.py push apple`. Links open in `music.apple.com/{STOREFRONT}`, the page is titled Apple Music Library, and its accent and icons use Apple Music red (`#fa233b`) with Rosé Pine type dots. Added `STOREFRONT` (defaults to `us`).
+
 ## [0.2.5] - 2026-12-06
 
 ### Fixed
