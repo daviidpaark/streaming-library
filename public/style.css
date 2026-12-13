@@ -7,6 +7,7 @@
 }
 html[data-provider="tidal"] { --rl-accent: #ffffff; --rl-on-accent: #000000; }
 html[data-provider="apple"] { --rl-accent: #fa233b; --rl-on-accent: #ffffff; }
+html[data-provider="deezer"] { --rl-accent: #a238ff; --rl-on-accent: #ffffff; }
 html, body { margin: 0; background: #121212; color: var(--rl-text); }
 body {
   font: 13px/1.35 "Spotify Mix", CircularSp, "Helvetica Neue", Helvetica, Arial, sans-serif;

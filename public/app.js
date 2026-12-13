@@ -1,5 +1,5 @@
 // Mobile copy of the Random Library and Release List apps. All data comes from the server in pages;
-// albums and artists open in the service the server holds (Spotify, Tidal, or Apple Music) through its web links.
+// albums and artists open in the service the server holds (Spotify, Tidal, Apple Music or Deezer) through its web links.
 const BATCH_SIZE = 60;
 const MAX_PAGE_SIZE = 200;
 const SYNC_RETRY_MS = 2000;
@@ -13,6 +13,7 @@ const PROVIDERS = {
   spotify: { label: "Spotify", colors: { album: "#e0b766", ep: "#6ec6d8", single: "#bc8edd" } },
   tidal: { label: "Tidal", colors: { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" } },
   apple: { label: "Apple Music", colors: { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" } },
+  deezer: { label: "Deezer", colors: { album: "#eb6f92", ep: "#6ec6d8", single: "#f6c177" } },
 };
 const PROVIDER = PROVIDERS[document.documentElement.dataset.provider] ? document.documentElement.dataset.provider : "spotify";
 const PROVIDER_LABEL = PROVIDERS[PROVIDER].label;
@@ -156,6 +157,7 @@ function serviceLink(uri) {
   if (!id) return "";
   if (PROVIDER === "tidal") return `https://tidal.com/${kind}/${id}`;
   if (PROVIDER === "apple") return `https://music.apple.com/${STOREFRONT}/${kind}/${id}`;
+  if (PROVIDER === "deezer") return `https://www.deezer.com/${kind}/${id}`;
   return `https://open.spotify.com/${kind}/${id}`;
 }
 

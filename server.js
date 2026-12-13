@@ -1,5 +1,5 @@
 // Streaming Library: a browsable mobile copy of the Random Library and Release List apps for Spotify
-// (Spicetify), Tidal (TidaLuna), or Apple Music, built from snapshots pushed to it. One container serves one service.
+// (Spicetify), Tidal (TidaLuna), Apple Music or Deezer, built from snapshots pushed to it. One container serves one service.
 // PORT is read-only and safe to publish; SYNC_PORT also accepts pushes and stays on the LAN.
 const crypto = require("node:crypto");
 const http = require("node:http");
@@ -17,7 +17,8 @@ const DATA_DIR = process.env.DATA_DIR || "/data";
 const PROVIDERS = {
   spotify: { label: "Spotify", origin: "https://xpui.app.spotify.com", preRelease: "spotify:prerelease:" },
   tidal: { label: "Tidal", origin: "https://desktop.tidal.com", preRelease: "tidal:album:" },
-  apple: { label: "Apple Music", origin: "https://music.apple.com", preRelease: "apple:album:" },
+  apple: { label: "Apple Music", origin: "https://music.apple.com", preRelease: "apple:album:", accent: "#fa233b" },
+  deezer: { label: "Deezer", origin: "https://www.deezer.com", preRelease: "deezer:album:", accent: "#a238ff" },
 };
 const PROVIDER = PROVIDERS[process.env.PROVIDER] ? process.env.PROVIDER : "spotify";
 const STOREFRONT = /^[a-z]{2}$/i.test(process.env.STOREFRONT || "") ? process.env.STOREFRONT.toLowerCase() : "us";
@@ -1021,7 +1022,7 @@ const PULLS = {
 // The page and manifest name the service; the page also tells the script which one it is
 function branded(file, data) {
   if (PROVIDER === "spotify") return data;
-  if (file.endsWith(".svg")) return data.toString("utf8").replaceAll("#1ed760", PROVIDER === "apple" ? "#fa233b" : "#ffffff");
+  if (file.endsWith(".svg")) return data.toString("utf8").replaceAll("#1ed760", PROVIDERS[PROVIDER].accent || "#ffffff");
   if (!/\.(html|webmanifest)$/.test(file)) return data;
   return data
     .toString("utf8")

@@ -1,12 +1,13 @@
 # Streaming Library
 
-A small self-hosted website that mirrors the Random Library and Release List apps, so you can browse your saved albums, followed artists, and new releases from a phone or any other browser. It works with either service the apps run in:
+A small self-hosted website that mirrors the Random Library and Release List apps, so you can browse your saved albums, followed artists, and new releases from a phone or any other browser. It works with each of these services:
 
 - **Spotify:** the [Random Library](https://github.com/daviidpaark/random-library) and [Release List](https://github.com/daviidpaark/release-list) Spicetify apps.
 - **Tidal:** the Random Library and Release List [TidaLuna plugins](https://github.com/daviidpaark/luna-plugins).
 - **Apple Music:** snapshots pushed via `library_import.py push apple`.
+- **Deezer:** snapshots pushed via `library_import.py push deezer`.
 
-The apps push a snapshot of what they already have loaded. The website only reads that snapshot: it makes no streaming API calls and needs no login. Tapping an album or artist opens it in the service through an `open.spotify.com`, `tidal.com`, or `music.apple.com` link. One container holds one service's library; run separate containers for each.
+The apps push a snapshot of what they already have loaded. The website only reads that snapshot: it makes no streaming API calls and needs no login. Tapping an album or artist opens it in the service through an `open.spotify.com`, `tidal.com`, `music.apple.com`, or `deezer.com` link. One container holds one service's library; run separate containers for each.
 
 Formerly Spicetify Library (`ghcr.io/daviidpaark/spicetify-library`), which gets no further updates.
 
@@ -79,9 +80,9 @@ To build the image yourself, replace `image:` with `build: .` in a clone of this
 | `PORT` | `8080` | Read-only website port |
 | `SYNC_PORT` | `8081` | Website and sync endpoint port |
 | `DATA_DIR` | `/data` | Where snapshots are stored |
-| `PROVIDER` | `spotify` | Which service's library this container holds: `spotify`, `tidal`, or `apple` |
+| `PROVIDER` | `spotify` | Which service's library this container holds: `spotify`, `tidal`, `apple`, or `deezer` |
 | `STOREFRONT` | `us` | Two-letter storefront code used in Apple Music web links |
-| `SYNC_ORIGIN` | `https://xpui.app.spotify.com`, `https://desktop.tidal.com`, or `https://music.apple.com` | Browser origin allowed to push to the sync port (the service's client) |
+| `SYNC_ORIGIN` | `https://xpui.app.spotify.com`, `https://desktop.tidal.com`, `https://music.apple.com`, or `https://www.deezer.com` | Browser origin allowed to push to the sync port (the service's client) |
 
 ## Library Badges
 
@@ -127,6 +128,10 @@ Random Library pushes saved albums and followed artists whenever it loads or ref
 
 Run `library_import.py push apple --url http://192.168.1.100:8096` (or set `APPLE_LIBRARY_URL` in `.env`). It reads your library albums, favorite artists, and their discographies via Apple Music's web API and pushes both `/api/library` and `/api/releases` (including prereleases in Coming Soon).
 
+## Syncing From Deezer
+
+Run `library_import.py push deezer --url http://192.168.1.100:8093` (or set `DEEZER_LIBRARY_URL` in `.env`). It reads your saved albums and favorite artists through the deezer.com sign-in in your browser and each followed artist's discography through Deezer's API, and pushes both `/api/library` and `/api/releases` (albums not out yet show in Coming Soon).
+
 ## Live Updates
 
 Open pages update on their own: the server announces each push on `GET /api/events`, and the page reloads the current view in place, keeping filters, search and scroll position. Reverse proxies need to pass that event stream through unbuffered; Caddy and nginx (which honors the `X-Accel-Buffering: no` header) do by default.
@@ -147,7 +152,7 @@ Icons come from [Material Icons](https://github.com/google/material-design-icons
 
 ## Disclaimer
 
-This project is an independent, open-source project and is not affiliated with, sponsored by, or endorsed by Spotify, TIDAL, or Apple. Spotify is a registered trademark of Spotify AB. TIDAL is a trademark of TIDAL Music AS. Apple Music is a trademark of Apple Inc.
+This project is an independent, open-source project and is not affiliated with, sponsored by, or endorsed by Spotify, TIDAL, Apple, or Deezer. Spotify is a registered trademark of Spotify AB. TIDAL is a trademark of TIDAL Music AS. Apple Music is a trademark of Apple Inc. Deezer is a trademark of Deezer SA.
 
 ## AI Disclosure
 
