@@ -5,6 +5,12 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9] - 2026-12-16
+
+### Added
+- **Release date picker:** Albums, Discover and Release List pick a release date range the same way as the desktop apps: All time, Recent (last 7 to 90 days, this month, last month, this year, last year), a year or decade, a year range, or custom dates, on a decade-by-year grid. Random Album picks from the range.
+- **Hidden artists:** Discover and Release List leave out artists hidden in Random Library for Spotify, and a Hidden button on each shows them again. The list lives in `hidden-artists.json` in `SHARED_DIR` (default `DATA_DIR`), so containers that mount one shared folder share it; another service's artist is hidden when the name and at least one release match. The sync port takes changes at `PUT /api/hidden` and both ports serve the list at `GET /api/sync/hidden`.
+
 ## [0.2.8] - 2026-12-13
 
 ### Added

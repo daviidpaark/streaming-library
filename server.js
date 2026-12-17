@@ -32,6 +32,13 @@ const SYNC_ORIGIN = process.env.SYNC_ORIGIN || PROVIDERS[PROVIDER].origin;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const LIBRARY_FILE = path.join(DATA_DIR, "library.json");
 const RELEASES_FILE = path.join(DATA_DIR, "releases.json");
+// Artists hidden from Discover, shared by every service's container when they mount one SHARED_DIR
+const SHARED_DIR = process.env.SHARED_DIR || DATA_DIR;
+const HIDDEN_FILE = path.join(SHARED_DIR, "hidden-artists.json");
+const MAX_HIDDEN = 5000;
+const MAX_HIDDEN_RELEASES = 200;
+const ANY_ARTIST_URI = new RegExp(`^(${Object.keys(PROVIDERS).join("|")}):artist:[^\\s:]+$`);
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_PAGE_SIZE = 200;
 const MAX_EVENT_CLIENTS = 200;
@@ -128,6 +135,7 @@ const ALBUM_FIELDS = ["uri", "name", "artist", "artistUri", "imageUrl", "type", 
 let library = { syncedAt: null, albums: [], artists: [], groupColors: null };
 let releases = { syncedAt: null, items: [], settings: {}, sync: emptyReleaseSync() };
 let index = null;
+let hidden = { mtimeMs: -1, artists: [] };
 const orderCache = new Map();
 // Pages hear about a new badge index the same way they hear about a push
 const badges = createBadges(undefined, { onUpdate: () => broadcast("event: sync\ndata: badges") });
@@ -275,6 +283,88 @@ function dedupeReleases(items, sync) {
   return { items: dedupedItems, sync: { ...sync, preReleases: dedupedPre }, dropped };
 }
 
+// A release as the hidden-artist list records it, the same on every service: title without edition words and track count
+function releaseKey(name, trackCount) {
+  return `${normalizeAlbumTitle(name) || String(name || "").toLowerCase().trim()}|${Number(trackCount) || 0}`;
+}
+
+function cleanHidden(input) {
+  const list = Array.isArray(input?.artists) ? input.artists : [];
+  const seen = new Set();
+  const artists = [];
+  for (const entry of list) {
+    if (!entry || !ANY_ARTIST_URI.test(text(entry.uri)) || seen.has(entry.uri)) continue;
+    seen.add(entry.uri);
+    const releases = Array.isArray(entry.releases) ? [...new Set(entry.releases.filter((key) => typeof key === "string" && key.includes("|")))] : [];
+    artists.push({ uri: entry.uri, name: text(entry.name), releases: releases.slice(0, MAX_HIDDEN_RELEASES), hiddenAt: Number(entry.hiddenAt) || 0 });
+    if (artists.length >= MAX_HIDDEN) break;
+  }
+  return artists;
+}
+
+// Another service's container may have changed the shared file, so it is checked (one stat) whenever it is used
+function refreshHidden() {
+  let mtimeMs = 0;
+  try {
+    mtimeMs = fs.statSync(HIDDEN_FILE).mtimeMs;
+  } catch {}
+  if (mtimeMs === hidden.mtimeMs) return false;
+  hidden = { mtimeMs, artists: mtimeMs ? cleanHidden(readSnapshot(HIDDEN_FILE)) : [] };
+  if (index) {
+    index.discover = null;
+    index.hiddenKeys = null;
+    orderCache.clear();
+  }
+  return true;
+}
+
+// Discover groups releases by artist URI, or by name when a snapshot has none
+const discoverArtistKey = (release) => release.artistUri || "name:" + release._artistKey;
+
+// This service's artists that are hidden: its own by URI, another service's by the same name and at least one shared release
+function hiddenArtistKeys() {
+  refreshHidden();
+  if (index.hiddenKeys) return index.hiddenKeys;
+  const keys = new Set();
+  const foreign = new Map();
+  for (const artist of hidden.artists) {
+    if (artist.uri.startsWith(ARTIST_PREFIX)) {
+      keys.add(artist.uri);
+      continue;
+    }
+    const name = normalizeAlbumTitle(artist.name);
+    if (!name || artist.releases.length === 0) continue;
+    if (!foreign.has(name)) foreign.set(name, []);
+    foreign.get(name).push(new Set(artist.releases));
+  }
+  if (foreign.size) {
+    for (const [key, items] of index.byArtist) {
+      const candidates = foreign.get(items[0]._artistKey);
+      if (!candidates) continue;
+      const own = new Set(items.map((item) => releaseKey(item.name, item.trackCount)));
+      if (candidates.some((releases) => [...releases].some((release) => own.has(release)))) keys.add(key);
+    }
+  }
+  index.hiddenKeys = keys;
+  return keys;
+}
+
+function releaseYears(list) {
+  const years = new Set();
+  for (const item of list) {
+    const year = Number(item._day.slice(0, 4));
+    if (year > 0) years.add(year);
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+// The page works out range boundaries in the viewer's time zone and sends them as days
+function dayRange(params) {
+  const from = DAY_PATTERN.test(params.get("from") || "") ? params.get("from") : "";
+  const to = DAY_PATTERN.test(params.get("to") || "") ? params.get("to") : "";
+  return { from, to, key: `${from}~${to}`, test: (item) => (!from || item._day >= from) && (!to || (item._day !== "" && item._day <= to)) };
+}
+
 function rebuildIndex() {
   orderCache.clear();
   pullCache.clear();
@@ -282,7 +372,11 @@ function rebuildIndex() {
   const savedUris = new Set();
   const savedNames = new Set(); // "artist:normalized title", matches any edition
   const savedExactNames = new Set(); // "artist:exact title"
-  const albums = library.albums.map((a) => withSearch(a, `${a.name} ${a.artist}`));
+  const albums = library.albums.map((a) => {
+    const album = withSearch(a, `${a.name} ${a.artist}`);
+    album._day = normalizeDay(a.releaseDate);
+    return album;
+  });
   for (const a of albums) {
     savedUris.add(a.uri);
     const normTitle = normalizeAlbumTitle(a.name);
@@ -318,7 +412,10 @@ function rebuildIndex() {
     .map((r) => withSearch({ ...r, _day: normalizeDay(r.releaseDate) }, `${r.name} ${r.artist}`))
     .sort((a, b) => (a._day || "9999").localeCompare(b._day || "9999"));
 
-  index = { albums, artists, items, preReleases, byArtist, savedUris, savedNames, savedExactNames, artistKeyOf, discover: null };
+  index = {
+    albums, artists, items, preReleases, byArtist, savedUris, savedNames, savedExactNames, artistKeyOf,
+    albumYears: releaseYears(albums), releaseYears: releaseYears(items), discover: null, hiddenKeys: null,
+  };
   badges.setLibraryAlbums(library.albums, PROVIDER_LABEL);
 }
 
@@ -543,11 +640,20 @@ function countTypes(list) {
   return counts;
 }
 
-// Discover releases for the request: unsaved only, or the full catalog with saved=1
+const showsHidden = (params) => params.get("hidden") === "1";
+
+// Discover releases for the request inside the date range: unsaved only, or the full catalog with saved=1.
+// Hidden artists are left out unless hidden=1; `hidden` holds theirs either way, for the count.
 function discoverPool(params) {
   const withSaved = params.get("saved") === "1";
-  const pool = getDiscover();
-  return { withSaved, pool: withSaved ? pool : cachedOrder("discover-unsaved", () => pool.filter((r) => !r.isSaved)) };
+  const withHidden = showsHidden(params);
+  const range = dayRange(params);
+  const hiddenKeys = hiddenArtistKeys();
+  const ranged = cachedOrder(`discover-ranged:${range.key}`, () => getDiscover().filter(range.test));
+  const hidden = cachedOrder(`discover-hidden:${range.key}`, () => ranged.filter((r) => hiddenKeys.has(discoverArtistKey(r))));
+  const visible = withHidden ? ranged : cachedOrder(`discover-visible:${range.key}`, () => ranged.filter((r) => !hiddenKeys.has(discoverArtistKey(r))));
+  const key = `${withHidden ? "with" : "without"}-hidden:${range.key}`;
+  return { withSaved, withHidden, range, key, visible, hidden, pool: withSaved ? visible : cachedOrder(`discover-unsaved:${key}`, () => visible.filter((r) => !r.isSaved)) };
 }
 
 function pick(list) {
@@ -561,15 +667,17 @@ const QUERIES = {
   "/api/meta": () => ({
     version: APP_VERSION,
     provider: PROVIDER,
-    library: { syncedAt: library.syncedAt, albums: index.albums.length, artists: index.artists.length, groupColors: library.groupColors },
-    releases: { syncedAt: releases.syncedAt, count: index.items.length, settings: releases.settings },
+    library: { syncedAt: library.syncedAt, albums: index.albums.length, artists: index.artists.length, groupColors: library.groupColors, years: index.albumYears },
+    releases: { syncedAt: releases.syncedAt, count: index.items.length, settings: releases.settings, years: index.releaseYears },
+    hidden: { changedAt: (refreshHidden(), hidden.mtimeMs), count: hidden.artists.length },
     badges: badges.status(),
   }),
 
   "/api/albums": (params) => {
+    const range = dayRange(params);
     let list = orderedList("albums", index.albums, params);
     const matcher = createMatcher(params.get("q"));
-    if (matcher) list = list.filter(matcher);
+    if (matcher || range.key !== "~") list = list.filter((a) => range.test(a) && (!matcher || matcher(a)));
     return page(list, params, (a) => publicAlbum(a, true));
   },
 
@@ -607,14 +715,15 @@ const QUERIES = {
 
   "/api/discover": (params) => {
     const types = typeSet(params);
-    const { withSaved, pool } = discoverPool(params);
-    const key = `${withSaved ? "all" : "unsaved"}:${[...types].sort().join(",")}`;
+    const { withSaved, key: poolKey, visible, hidden, pool } = discoverPool(params);
+    const key = `${withSaved ? "all" : "unsaved"}:${[...types].sort().join(",")}:${poolKey}`;
     const filtered = cachedOrder(`discover-types:${key}`, () => pool.filter((r) => types.has(r.type)));
     let list = orderedList(`discover:${key}`, filtered, params, shuffleByArtist);
     const matcher = createMatcher(params.get("q"));
     if (matcher) list = list.filter(matcher);
     const counts = countTypes(pool);
-    counts.saved = getDiscover().filter((r) => r.isSaved && types.has(r.type)).length;
+    counts.saved = visible.filter((r) => r.isSaved && types.has(r.type)).length;
+    counts.hidden = hidden.filter((r) => types.has(r.type) && (withSaved || !r.isSaved)).length;
     return { counts, ...page(list, params, (r) => publicAlbum(r, r.isSaved)) };
   },
 
@@ -648,7 +757,11 @@ const QUERIES = {
     const matcher = createMatcher(params.get("q"));
 
     const inRange = (r) => (!from || r._day >= from) && (!to || (r._day !== "" && r._day <= to));
-    const matching = ordered.filter((r) => (!onlySaved || index.savedUris.has(r.uri)) && (!matcher || matcher(r)));
+    const hiddenKeys = hiddenArtistKeys();
+    const isHidden = (r) => hiddenKeys.has(discoverArtistKey(r));
+    const withHidden = showsHidden(params);
+    const searched = ordered.filter((r) => (!onlySaved || index.savedUris.has(r.uri)) && (!matcher || matcher(r)));
+    const matching = withHidden || hiddenKeys.size === 0 ? searched : searched.filter((r) => !isHidden(r));
     const ranged = matching.filter(inRange);
     const list = ranged.filter((r) => types.has(r.type));
 
@@ -659,6 +772,7 @@ const QUERIES = {
     result.typeCounts = countTypes(list);
     // What the type toggles show, and for an empty range how many releases lie outside it and how recent they are
     result.counts = countTypes(ranged);
+    if (hiddenKeys.size) result.counts.hidden = searched.filter((r) => isHidden(r) && inRange(r) && types.has(r.type)).length;
     if (list.length === 0) {
       const beyond = matching.filter((r) => types.has(r.type));
       result.beyond = { total: beyond.length, newest: beyond.reduce((max, r) => (r._day > max ? r._day : max), "") };
@@ -678,7 +792,8 @@ const QUERIES = {
   "/api/upcoming": (params) => {
     const from = params.get("from") || "";
     const matcher = createMatcher(params.get("q"));
-    const items = index.preReleases.filter((r) => (!from || !r._day || r._day >= from) && (!matcher || matcher(r)));
+    const hiddenKeys = showsHidden(params) ? new Set() : hiddenArtistKeys();
+    const items = index.preReleases.filter((r) => (!from || !r._day || r._day >= from) && (!matcher || matcher(r)) && !hiddenKeys.has(discoverArtistKey(r)));
     return { items: items.map((r) => ({ ...publicAlbum(r, false), day: r._day })) };
   },
 
@@ -706,7 +821,8 @@ const QUERIES = {
       const album = pick(pick([...byArtist.values()]));
       return { album: publicAlbum(album, album.isSaved) };
     }
-    const albums = searched(index.albums);
+    const range = dayRange(params);
+    const albums = searched(index.albums).filter(range.test);
     return albums.length ? { album: publicAlbum(pick(albums), true) } : null;
   },
 };
@@ -721,7 +837,7 @@ let writeCount = 0;
 
 function writeSnapshot(file, snapshot) {
   const run = async () => {
-    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${++writeCount}.tmp`;
     try {
       await fs.promises.writeFile(tmp, JSON.stringify(snapshot));
@@ -859,6 +975,18 @@ const SYNCS = {
     await writeSnapshot(RELEASES_FILE, next);
     releases = next;
     return { items: releases.items.length, syncedAt: releases.syncedAt };
+  },
+  // Hides and restores artists one at a time, so two devices or services never overwrite each other's list
+  "/api/hidden": async (body) => {
+    refreshHidden();
+    const remove = new Set(Array.isArray(body.remove) ? body.remove.filter((uri) => typeof uri === "string") : []);
+    const add = cleanHidden({ artists: Array.isArray(body.add) ? body.add.map((entry) => ({ hiddenAt: Date.now(), ...entry })) : [] });
+    if (Array.isArray(body.add) && body.add.length > add.length) return { status: 400, error: "expected artists with a uri, name and releases" };
+    const added = new Set(add.map(({ uri }) => uri));
+    const artists = [...hidden.artists.filter(({ uri }) => !remove.has(uri) && !added.has(uri)), ...add].slice(-MAX_HIDDEN);
+    await writeSnapshot(HIDDEN_FILE, { artists });
+    refreshHidden();
+    return { artists: hidden.artists };
   },
 };
 
@@ -1019,6 +1147,14 @@ const PULLS = {
   "/api/sync/releases": () => releases,
 };
 
+// The hidden-artist list changes under other containers too, so it is read fresh instead of cached
+function sendHidden(req, res) {
+  const origin = req.headers.origin;
+  if (origin && origin !== SYNC_ORIGIN) return send(req, res, 403, "origin not allowed", CORS_HEADERS);
+  refreshHidden();
+  sendJson(req, res, 200, { artists: hidden.artists }, CORS_HEADERS);
+}
+
 // The page and manifest name the service; the page also tells the script which one it is
 function branded(file, data) {
   if (PROVIDER === "spotify") return data;
@@ -1045,6 +1181,7 @@ function createServer(allowWrite) {
     }
 
     if (url.pathname === "/api/events") return handleEvents(req, res);
+    if (url.pathname === "/api/sync/hidden") return sendHidden(req, res);
 
     const pull = PULLS[url.pathname];
     if (pull) {
@@ -1132,4 +1269,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createServer, loadSnapshots, closeEvents, badges };
+module.exports = { createServer, loadSnapshots, closeEvents, badges, releaseKey };

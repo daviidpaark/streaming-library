@@ -429,3 +429,64 @@ test("spotify: collapses duplicate releases on push and cleans legacy snapshots 
 
   await put(syncUrl, "/api/releases", RELEASES);
 });
+
+test("albums, discover and random albums filter by release day range, and meta lists the years", async () => {
+  await put(syncUrl, "/api/library", LIBRARY);
+  await put(syncUrl, "/api/releases", RELEASES);
+  const meta = await get(publicUrl, "/api/meta");
+  assert.deepEqual(meta.library.years, [2021, 2020]);
+  assert.deepEqual(meta.releases.years.slice(-2), [2019, 2018]);
+
+  assert.deepEqual((await get(publicUrl, "/api/albums?from=2020-01-01&to=2020-12-31")).items.map((a) => a.name), ["First Album"]);
+  assert.equal((await get(publicUrl, "/api/albums?from=bogus")).total, 2, "malformed days are ignored");
+  assert.equal((await get(publicUrl, "/api/random?kind=album&from=2021-01-01&to=2021-12-31")).album.name, "Long Single");
+
+  const decade = await get(publicUrl, "/api/discover?types=album,ep,single&sort=name-asc&from=2010-01-01&to=2019-12-31");
+  assert.deepEqual(decade.items.map((r) => r.name), ["Year Full", "Year Only"], "a year-only date counts as January 1");
+  assert.equal(decade.counts.album, 2);
+});
+
+test("hidden artists leave Discover: this service's by URI, another's by name and a shared release", async () => {
+  await put(syncUrl, "/api/library", LIBRARY);
+  await put(syncUrl, "/api/releases", RELEASES);
+  const names = async () => (await get(publicUrl, "/api/discover?types=album,ep,single&sort=name-asc")).items.map((r) => r.name);
+  assert.deepEqual(await names(), ["Brand New", "Second Album (2022 Remaster)", "Year Full", "Year Only"]);
+
+  assert.equal((await put(publicUrl, "/api/hidden", { add: [] })).status, 405, "the public port can't change the list");
+  const foreignOrigin = await fetch(syncUrl + "/api/hidden", { method: "PUT", headers: { Origin: "http://evil.example" }, body: JSON.stringify({ add: [] }) });
+  assert.equal(foreignOrigin.status, 403);
+  assert.equal((await put(syncUrl, "/api/hidden", { add: [{ name: "No URI" }] })).status, 400);
+
+  const hide = await put(syncUrl, "/api/hidden", { add: [{ uri: ARTIST.uri, name: ARTIST.name, releases: [] }] });
+  assert.equal(hide.status, 200);
+  assert.deepEqual(await names(), ["Year Full", "Year Only"]);
+  assert.equal((await get(publicUrl, "/api/meta")).hidden.count, 1);
+  const allReleases = (await get(publicUrl, "/api/releases?hidden=1")).total;
+  const shown = await get(publicUrl, "/api/releases");
+  assert.deepEqual(shown.items.map((r) => r.artist), ["Zed", "Abe"], "Release List leaves out hidden artists too");
+  assert.equal(shown.counts.hidden, allReleases - shown.total);
+  const discover = await get(publicUrl, "/api/discover?types=album,ep,single&hidden=1&sort=name-asc");
+  assert.equal(discover.total, 4, "hidden=1 shows them again");
+  assert.equal((await get(publicUrl, "/api/discover?types=album,ep,single")).counts.hidden, 2);
+
+  // Another service's artist: same name but no shared release stays; with a shared release it hides
+  const { releaseKey } = require("../server.js");
+  await put(syncUrl, "/api/hidden", { add: [{ uri: "tidal:artist:99", name: "zed", releases: [releaseKey("Other", 3)] }] });
+  assert.deepEqual(await names(), ["Year Full", "Year Only"]);
+  await put(syncUrl, "/api/hidden", { add: [{ uri: "tidal:artist:99", name: "zed", releases: [releaseKey("Year Only (Remastered)", 9)] }] });
+  assert.deepEqual(await names(), ["Year Full"]);
+  assert.equal((await get(publicUrl, "/api/random?kind=discover&types=album&q=year only").catch(() => null)), null);
+
+  const stored = await get(publicUrl, "/api/sync/hidden");
+  assert.deepEqual(stored.artists.map((a) => a.uri), [ARTIST.uri, "tidal:artist:99"]);
+  assert.ok(stored.artists[0].hiddenAt > 0);
+
+  // Another container writing the shared file is picked up on the next request
+  fs.writeFileSync(path.join(dataDir, "hidden-artists.json"), JSON.stringify({ artists: [stored.artists[1]] }));
+  fs.utimesSync(path.join(dataDir, "hidden-artists.json"), new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual(await names(), ["Brand New", "Second Album (2022 Remaster)", "Year Full"]);
+
+  await put(syncUrl, "/api/hidden", { remove: ["tidal:artist:99"] });
+  assert.deepEqual(await names(), ["Brand New", "Second Album (2022 Remaster)", "Year Full", "Year Only"]);
+  assert.deepEqual((await get(syncUrl, "/api/sync/hidden")).artists, []);
+});

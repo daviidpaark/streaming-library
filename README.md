@@ -71,6 +71,10 @@ The snapshot is stored in the `/data` volume and survives restarts. The containe
 
 Behind a reverse proxy on the same Docker network, proxy your public hostname to the container's port `8080` (for example `spotify-library:8080`) and publish only port `8081` to the host.
 
+### Hiding artists from Discover
+
+Random Library for Spotify can hide an artist from Discover and Release List. Each container keeps the list in `hidden-artists.json` in `SHARED_DIR`; mount one host folder there in every service's container (for example `./shared:/shared` with `SHARED_DIR=/shared`) and a hidden artist leaves Discover and Release List everywhere; the Hidden button on either brings them back for a while. On another service an artist is hidden only when the name matches and at least one release (title and track count) is the same, so two artists who share a name stay apart. The website applies the list but can't change it; hide artists in Random Library and restore them under Settings → Hidden in either app.
+
 To build the image yourself, replace `image:` with `build: .` in a clone of this repository.
 
 ### Configuration
@@ -80,6 +84,7 @@ To build the image yourself, replace `image:` with `build: .` in a clone of this
 | `PORT` | `8080` | Read-only website port |
 | `SYNC_PORT` | `8081` | Website and sync endpoint port |
 | `DATA_DIR` | `/data` | Where snapshots are stored |
+| `SHARED_DIR` | `DATA_DIR` | Where the list of artists hidden from Discover is stored. Point every service's container at one shared folder to share the list |
 | `PROVIDER` | `spotify` | Which service's library this container holds: `spotify`, `tidal`, `apple`, or `deezer` |
 | `STOREFRONT` | `us` | Two-letter storefront code used in Apple Music web links |
 | `SYNC_ORIGIN` | `https://xpui.app.spotify.com`, `https://desktop.tidal.com`, `https://music.apple.com`, or `https://www.deezer.com` | Browser origin allowed to push to the sync port (the service's client) |
