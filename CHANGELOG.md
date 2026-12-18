@@ -5,6 +5,11 @@ All notable changes to `streaming-library` (formerly `spicetify-library`) will b
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.10] - 2026-12-17
+
+### Added
+- **Release date picker:** In Year range, a decade works as a start or end like a year does, as on RateYourMusic: tap 1980s then 2010s for 1980–2019, or 1984 then 1990s for 1984–1999. Decades light up with their years.
+
 ## [0.2.9] - 2026-12-16
 
 ### Added

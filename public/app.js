@@ -63,6 +63,11 @@ function yearSpan(range) {
 }
 
 const yearsRange = (a, b) => (a === b ? `y:${a}` : `y:${Math.min(a, b)}-${Math.max(a, b)}`);
+// A tapped year or decade on the picker grid, both tapped blocks and everything between, and its name ("1984", "1980s")
+const yearBlock = (year) => ({ start: year, end: year });
+const decadeBlock = (decade) => ({ start: decade, end: decade + 9 });
+const joinBlocks = (a, b) => ({ start: Math.min(a.start, b.start), end: Math.max(a.end, b.end) });
+const blockName = ({ start, end }) => (start === end ? String(start) : `${start}s`);
 
 // Stored values arrive as text; anything unknown is null
 function parseDateRange(value) {
@@ -178,16 +183,13 @@ function rangePicker(value, years, onChange) {
     document.removeEventListener("keydown", onKey);
     if (box.isConnected) label();
   }
-  const lit = (year) => {
-    if (mode === "span" && spanStart !== null) {
-      const other = hovered ?? spanStart;
-      return year >= Math.min(spanStart, other) && year <= Math.max(spanStart, other);
-    }
+  const lit = ({ start, end }) => {
     const picked = yearSpan(value.range);
-    return Boolean(picked) && dateRangeMode(value.range) === mode && year >= picked.start && year <= picked.end;
+    const shown = mode === "span" && spanStart !== null ? joinBlocks(spanStart, hovered ?? spanStart) : picked && dateRangeMode(value.range) === mode ? picked : null;
+    return Boolean(shown) && start >= shown.start && Math.min(end, new Date().getFullYear()) <= shown.end;
   };
   const paint = () => {
-    for (const [year, cell] of cells) cell.classList.toggle("on", lit(year));
+    for (const [block, cell] of cells) cell.classList.toggle("on", lit(block));
   };
   function draw() {
     if (!panel) return;
@@ -221,7 +223,7 @@ function rangePicker(value, years, onChange) {
       panel.appendChild(presets);
     }
     if (mode === "year" || mode === "span") {
-      panel.appendChild(el("p", "rl-range-hint", mode === "year" ? "Tap a year, or a decade on the left." : spanStart === null ? "Tap the first year, then the last." : `From ${spanStart}: tap the last year.`));
+      panel.appendChild(el("p", "rl-range-hint", mode === "year" ? "Tap a year, or a decade on the left." : spanStart === null ? "Tap the first year or decade, then the last." : `From ${blockName(spanStart)}: tap the last year or decade.`));
       const grid = el("div", "rl-range-grid");
       grid.addEventListener("pointerleave", () => {
         hovered = null;
@@ -229,35 +231,35 @@ function rangePicker(value, years, onChange) {
       });
       const thisYear = new Date().getFullYear();
       const oldest = Math.min(1950, ...years.map((year) => year - (year % 10)));
-      const picked = yearSpan(value.range);
+      const cell = (text, block, single, className = "") => {
+        const node = button(className, text, () => {
+          if (mode === "year") return set({ range: single });
+          if (spanStart === null) {
+            spanStart = block;
+            return draw();
+          }
+          const { start, end } = joinBlocks(spanStart, block);
+          spanStart = null;
+          set({ range: yearsRange(start, end) });
+        });
+        node.addEventListener("pointerenter", () => {
+          hovered = block;
+          if (spanStart !== null) paint();
+        });
+        cells.push([block, node]);
+        return node;
+      };
       for (let decade = thisYear - (thisYear % 10); decade >= oldest; decade -= 10) {
         const row = el("div", "rl-range-row");
-        const decadeCell = button("rl-range-decade", `${decade}s`, () => set({ range: `y:${decade}s` }));
-        decadeCell.disabled = mode !== "year";
-        decadeCell.classList.toggle("on", mode === "year" && picked?.kind === "decade" && picked.start === decade);
-        row.appendChild(decadeCell);
+        row.appendChild(cell(`${decade}s`, decadeBlock(decade), `y:${decade}s`, "rl-range-decade"));
         for (let year = decade; year < decade + 10; year++) {
           if (year > thisYear) {
             row.appendChild(el("span"));
             continue;
           }
-          const cell = button(has.has(year) ? "" : "none", String(year).slice(-2), () => {
-            if (mode === "year") return set({ range: `y:${year}` });
-            if (spanStart === null) {
-              spanStart = year;
-              return draw();
-            }
-            const start = spanStart;
-            spanStart = null;
-            set({ range: yearsRange(start, year) });
-          });
-          cell.title = has.has(year) ? String(year) : `${year}: no releases`;
-          cell.addEventListener("pointerenter", () => {
-            hovered = year;
-            if (spanStart !== null) paint();
-          });
-          cells.push([year, cell]);
-          row.appendChild(cell);
+          const yearCell = cell(String(year).slice(-2), yearBlock(year), `y:${year}`, has.has(year) ? "" : "none");
+          yearCell.title = has.has(year) ? String(year) : `${year}: no releases`;
+          row.appendChild(yearCell);
         }
         grid.appendChild(row);
       }

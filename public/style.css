@@ -250,6 +250,5 @@ a.rl-card-artwork-wrapper { display: block; }
 @media (hover: hover) { .rl-range-row button:hover:not(:disabled) { background: var(--rl-tint-strong); } }
 .rl-range-row button.none { color: var(--rl-sub); opacity: 0.45; }
 .rl-range-row button.on, .rl-range-row button.on:hover { background: var(--rl-text); color: #121212; opacity: 1; }
-.rl-range-decade { color: var(--rl-sub) !important; font-weight: 700; }
-.rl-range-decade:disabled { cursor: default; }
+.rl-range-decade:not(.on) { color: var(--rl-sub) !important; font-weight: 700; }
 .rl-range-foot { display: flex; justify-content: center; padding: 12px; }
