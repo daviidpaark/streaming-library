@@ -835,6 +835,22 @@ const QUERIES = {
 let writeQueue = Promise.resolve();
 let writeCount = 0;
 
+// Changes to the hidden list build on the stored one, so each waits for the previous to be written
+let hiddenQueue = Promise.resolve();
+
+function changeHidden(change) {
+  const done = hiddenQueue.then(async () => {
+    refreshHidden();
+    await writeSnapshot(HIDDEN_FILE, { artists: change(hidden.artists) });
+    // Two writes can share a file time, which would look unchanged
+    hidden.mtimeMs = -1;
+    refreshHidden();
+    return { artists: hidden.artists };
+  });
+  hiddenQueue = done.catch(() => {});
+  return done;
+}
+
 function writeSnapshot(file, snapshot) {
   const run = async () => {
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
@@ -978,15 +994,11 @@ const SYNCS = {
   },
   // Hides and restores artists one at a time, so two devices or services never overwrite each other's list
   "/api/hidden": async (body) => {
-    refreshHidden();
     const remove = new Set(Array.isArray(body.remove) ? body.remove.filter((uri) => typeof uri === "string") : []);
     const add = cleanHidden({ artists: Array.isArray(body.add) ? body.add.map((entry) => ({ hiddenAt: Date.now(), ...entry })) : [] });
     if (Array.isArray(body.add) && body.add.length > add.length) return { status: 400, error: "expected artists with a uri, name and releases" };
     const added = new Set(add.map(({ uri }) => uri));
-    const artists = [...hidden.artists.filter(({ uri }) => !remove.has(uri) && !added.has(uri)), ...add].slice(-MAX_HIDDEN);
-    await writeSnapshot(HIDDEN_FILE, { artists });
-    refreshHidden();
-    return { artists: hidden.artists };
+    return changeHidden((artists) => [...artists.filter(({ uri }) => !remove.has(uri) && !added.has(uri)), ...add].slice(-MAX_HIDDEN));
   },
 };
 
@@ -1168,7 +1180,12 @@ function branded(file, data) {
 
 function createServer(allowWrite) {
   return http.createServer((req, res) => {
-    const url = new URL(req.url, "http://localhost");
+    let url;
+    try {
+      url = new URL(req.url, "http://localhost");
+    } catch {
+      return send(req, res, 400, "bad request");
+    }
 
     if (req.method !== "GET") {
       const sync = allowWrite && (req.method === "PUT" || req.method === "OPTIONS") ? SYNCS[url.pathname] : null;

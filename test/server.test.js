@@ -1,6 +1,7 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -444,6 +445,24 @@ test("albums, discover and random albums filter by release day range, and meta l
   const decade = await get(publicUrl, "/api/discover?types=album,ep,single&sort=name-asc&from=2010-01-01&to=2019-12-31");
   assert.deepEqual(decade.items.map((r) => r.name), ["Year Full", "Year Only"], "a year-only date counts as January 1");
   assert.equal(decade.counts.album, 2);
+});
+
+test("a malformed address is refused and the server keeps running", async () => {
+  const { port } = new URL(publicUrl);
+  const status = await new Promise((resolve, reject) => {
+    http.get({ port, path: "//" }, (res) => resolve(res.resume().statusCode)).on("error", reject);
+  });
+  assert.equal(status, 400);
+  await get(publicUrl, "/api/meta");
+});
+
+test("artists hidden at the same moment are all kept", async () => {
+  const uris = Array.from({ length: 40 }, (_, i) => `spotify:artist:overlap${i}`);
+  const results = await Promise.all(uris.map((uri) => put(syncUrl, "/api/hidden", { add: [{ uri, name: uri, releases: [] }] })));
+  assert.ok(results.every(({ status }) => status === 200));
+  assert.deepEqual((await get(syncUrl, "/api/sync/hidden")).artists.map(({ uri }) => uri).sort(), [...uris].sort());
+  await put(syncUrl, "/api/hidden", { remove: uris });
+  assert.deepEqual((await get(syncUrl, "/api/sync/hidden")).artists, []);
 });
 
 test("hidden artists leave Discover: this service's by URI, another's by name and a shared release", async () => {
